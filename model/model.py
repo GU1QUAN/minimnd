@@ -154,7 +154,7 @@ def precompute_freq_cia(
 
         return freqs_cos,freqs_sin
 #编写rope
-def apply_rotary_pos_emb(q, k, cos, ssin, position_ids=None, unsqueeze_dim=1):
+def apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
     #将[a,b]调整为[-b,a]
     #-x[..., x.shape[-1] // 2 :]取出x的后半部分取负值
     #x[...,:x.shape[-1] // 2]
@@ -250,6 +250,7 @@ class Attenttion(nn.module):
             else:
                 #手动实现attention,这里实现的是掩码机制,将右上角的掩码设置为-inf,保证每个位置只能关注到之前的位置,在softmax的时候被掩盖的位置概率为0
                 scores = (xq@xk.transpose(-2,-1))/math.sqrt(self.head_dim)
+                #[bsz, n_local_heads, seq_len, seq_len]
                 scores=scores+torch.triu(
                     torch.full((seq_len,seq_len),float("-inf"),device=scores.device),
                     diagonal=1
@@ -258,12 +259,17 @@ class Attenttion(nn.module):
                 #最后拼接
                 if attention_mask is not None:
                     extended_attention_mask = attention_mask.unsqueeze(1).unsqueeze(2)
+                    #[bsz, 1, 1, seq_len]
                     extended_attention_mask = (1.0 - extended_attention_mask) * -1e9
                     scores = scores + extended_attention_mask
 
                 scores = F.softmax(scores.float(),dim=-1).type_as(xq)
                 scores = self.attn_dropout(scores)
                 output = scores @ xv
+                #[bsz, n_local_heads, seq_len, head_dim]
             output = output.transpose(1,2).reshape(bsz,seq_len,-1)
+            #[bsz, seq_len, n_local_heads*head_dim]
             output = self.resid_dropout(self.o_proj(output))
+            #[bsz, seq_len, hidden_size]
             return output,past_key_value
+    
