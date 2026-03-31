@@ -176,7 +176,7 @@ def repeat_kv(x:torch.Tensor,n_rep:int)->torch.Tensor:
         .expend(bs,slen,num_key_value_heas,n_rep,head_dim)
         .reshape(bs,slen,num_key_value_heas*n_rep,head_dim)
     )
-class Attenttion(nn.module):
+class Attention(nn.module):
     def __init__(self,args:MokioMindConfig):
         self.num_key_value_head=args.num_key_value_heads if args.num_key_value_heads is None else args.num_attention_heads
 
@@ -298,3 +298,34 @@ class FeedForward(nn.Module):
         return self.dropout(
             self.down_proj(self.act_fn(self.gate_proj(x))*self.up_proj(x))
             )
+
+
+class MokioMindBlock(nn.Module):
+    def __init__(self,layer_id:int,config:MokioMindConfig):
+        super().__init__()
+        self.num_attention_heads = config.num_attention_heads
+        self.hidden_size = config.hidden_size
+        self.head_dim = self.hidden_size//self.num_attention_heads
+        self.self_attn = Attention(config)
+
+        self.layer_id = layer_id
+        self.input_layernorm  = RMSNorm(self.hidden_size,eps=config.rms_norm_eps)
+        self.post_attention_layernorm = RMSNorm(self.hidden_size,eps=config.rms_norm_eps)
+        self.mlp = FeedForward(config)
+
+    def forward(self,
+                hidden_states:torch.Tensor,
+                position_embedding,past_key_value=None,
+                use_cache=False,
+                attention_mask=None):
+        residual = hidden_states
+        hidden_states, present_key_value = self.self_attn(self.input_layernorm(hidden_states),
+                                                          position_embedding,
+                                                          past_key_value,use_cache,
+                                                          attention_mask
+                                                          )
+        hidden_states = residual + hidden_states
+        hidden_states = hidden_states+self.mlp(
+            self.post_attention_layernorm(hidden_states))
+        
+        return hidden_states,present_key_value
