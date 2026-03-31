@@ -82,6 +82,7 @@ from transformers.activations import ACT2FN
 from transformers import PreTrainedModel, GenerationMixin, PretrainedConfig
 from transformers.modeling_outputs import CausalLMOutputWithPast
 from torch.nn import functional as F
+from .activation_functions import ACT2FN
 
 #继承nn.Module
 class RMSNorm(nn.modules):
@@ -272,4 +273,28 @@ class Attenttion(nn.module):
             output = self.resid_dropout(self.o_proj(output))
             #[bsz, seq_len, hidden_size]
             return output,past_key_value
-    
+
+class FeedForward(nn.Module):
+    #初始化
+    #升维
+    #降维
+    #门控
+    #dropout
+    #激活函数
+    def __init__(self,args:MokioMindConfig):
+        #1.初始化
+        super().__init__()
+        #2.升维
+        if args.intermediate_size is None:
+            intermediate_size = int(args.hidden_size/8*3)
+            args.intermediate_size = 64*((intermediate_size+64-1)//64)
+        
+        self.up_proj = nn.Linear(args.hidden_size,args.intermediate_size,bias=False)
+        self.down_proj = nn.Linear(args.intermediate_size,args.hidden_size,bias=False)
+        self.gate_proj = nn.Linear(args.hidden_size,args.intermediate_size,bias=False)
+        self.dropout = nn.Dropout(args.dropout)
+        self.act_fn = ACT2FN[args.hidden_act]
+    def forward(self,x):
+        return self.dropout(
+            self.down_proj(self.act_fn(self.gate_proj(x))*self.up_proj(x))
+            )
