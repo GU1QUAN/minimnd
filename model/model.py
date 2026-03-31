@@ -99,7 +99,7 @@ class RMSNorm(nn.modules):
 #forword
     def forward(self,x):
         return self.weight*self._norm(x.float()).type_as(x)
-def precompute_freq_cia(
+def precompute_freq_cis(
         dim:int,
         end:int = int(32*1024),
         rope_base:float = 1e6,
@@ -216,7 +216,7 @@ class Attention(nn.module):
                 ) -> torch.Tensor:
             #投影，计算akv
             bsz, seq_len, _ = x.shape
-            xq,xk,xv = self.q_proj(x),self.k_proj(x),self.v_proj(x)
+            xq,xk,xv = self.q_proj(x),self.k_proj(x),self.v_proj(x)#[bsz, seq_len, num_attention_heads*head_dim] [bsz, seq_len, num_key_value_heads*head_dim] [bsz, seq_len, num_key_value_heads*head_dim]
             #拆分为多个头
             q = xq.view(bsz, seq_len, self.n_local_heads, self.head_dim)
             k = xk.view(bsz, seq_len, self.num_key_value_head, self.head_dim)
@@ -329,3 +329,46 @@ class MokioMindBlock(nn.Module):
             self.post_attention_layernorm(hidden_states))
         
         return hidden_states,present_key_value
+class MokioMindModel(nn.Module):
+    def __init__(self,config:MokioMindConfig):
+        super().__init__()
+        self.vocab_size, self.hidden_size = config.vocab_size, config.hidden_size
+        #
+        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.dropout = nn.Dropout(config.dropout)
+        
+        self.layers = nn.ModuleList(
+            [MokioMindBlock(i,config) for i in range(config.num_hidden_layers)]
+        )
+        self.norm = RMSNorm(config.hidden_size,eps=config.rms_norm_eps)
+        
+        #rope预计算
+        freqs_cos, freqs_sin = precompute_freq_cis(
+            dim=config.hideden_size // config.num_attention_heads,
+            end = config.max_position_embeddings,
+            rope_base=config.rope_theta,
+            rope_scaling=config.rope_scaling,
+            )
+        
+        self.register_buffer("freqs_cos", freqs_cos, persistent=False)
+        self.register_buffer("freqs_sin", freqs_sin, persistent=False)
+    
+    def forward(
+            self,
+            input_ids:torch.Tensor,
+            attention_mask:Optional[torch.Tensor]=None,
+            past_key_values:Optional[Tuple[torch.Tensor]]=None,
+            use_cache:Optional[bool]=False,
+            **kwargs,
+    ):
+        batch_size, seq_len = input_ids.shape
+
+        if hasattr(past_key_values, 'shape'):
+            past_key_values = None
+        past_key_values = past_key_values or [None]*len(self.layers)
+
+        start_pos = (
+            past_key_values[0][0].shape[1] if past_key_values[0] is not None else 0
+        )
+
+        hidden_states = self.dropout(self.embed_tokens(input_ids))
