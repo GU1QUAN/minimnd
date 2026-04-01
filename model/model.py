@@ -178,7 +178,7 @@ def repeat_kv(x:torch.Tensor,n_rep:int)->torch.Tensor:
     )
 class Attention(nn.module):
     def __init__(self,args:MokioMindConfig):
-        self.num_key_value_head=args.num_key_value_heads if args.num_key_value_heads is None else args.num_attention_heads
+        self.num_key_value_head=args.num_attention_heads if args.num_key_value_heads is None else args.num_key_value_heads
 
         assert args.num_attention_heads % self.num_key_value_head == 0, (
         "num_attention_heads must be divisible by num_key_val_heads")
@@ -331,6 +331,7 @@ class MokioMindBlock(nn.Module):
         return hidden_states,present_key_value
 class MokioMindModel(nn.Module):
     def __init__(self,config:MokioMindConfig):
+        self.config = config
         super().__init__()
         self.vocab_size, self.hidden_size = config.vocab_size, config.hidden_size
         #
@@ -380,13 +381,13 @@ class MokioMindModel(nn.Module):
         
         presents =[]
 
-        for layer_idx,(layer,past_key_values) in enumerate(
+        for layer_idx,(layer,past_key_value) in enumerate(
             zip(self.layers,past_key_values)
         ):
             hidden_states,present = layer(
                 hidden_states,
                 position_embedding,
-                past_key_value=past_key_values,
+                past_key_value=past_key_value,
                 use_cache=use_cache,
                 attention_mask=attention_mask,
             )
@@ -412,7 +413,6 @@ class MokioMindForCausalLM(PreTrainedModel, GenerationMixin):
         #输出层的权重和嵌入层的权重共享
         self.model.embed_tokens.weight = self.lm_head.weight
 
-        self.OUT = CausalLMOutputWithPast()
 
     def forward(
             self,
@@ -441,8 +441,7 @@ class MokioMindForCausalLM(PreTrainedModel, GenerationMixin):
 
         logits = self.lm_head(hidden_states[:, slice_indices, :])
         
-        self.OUT.__setitem__("last_hidden_state", hidden_states)
-        self.OUT.__setitem__("logits", logits)
-        self.OUT.__setitem__("past_key_values", past_key_values)
-
-        return self.OUT
+        return CausalLMOutputWithPast(
+            logits=logits,
+            past_key_values=past_key_values,
+        )
