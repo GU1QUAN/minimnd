@@ -142,7 +142,7 @@ def precompute_freq_cis(
             #当 ramp =0的时候(高频);系数为1,保持原频率
             #当ramp=1的时候(低频):系数为1/factor,即对频率进行线性插值缩放
             #ramp在0和1之间的时候,过度处理
-            freqs=freqs*(1-ramp+ramp/factors)
+            freqs=freqs*(1-ramp+ramp/factor)
         #根据end,生成位置索引t
         t=torch.arange(end, device=freqs.device).float()
 
@@ -372,3 +372,28 @@ class MokioMindModel(nn.Module):
         )
 
         hidden_states = self.dropout(self.embed_tokens(input_ids))
+
+        position_embedding = (
+            self.freqs_cos[start_pos : start_pos + seq_len], 
+            self.freqs_sin[start_pos : start_pos + seq_len]
+            )
+        
+        presents =[]
+
+        for layer_idx,(layer,past_key_values) in enumerate(
+            zip(self.layers,past_key_values)
+        ):
+            hidden_states,present = layer(
+                hidden_states,
+                position_embedding,
+                past_key_value=past_key_values,
+                use_cache=use_cache,
+                attention_mask=attention_mask,
+            )
+
+            presents.append(present)
+        
+        hidden_states = self.norm(hidden_states)
+
+        return hidden_states, present
+
